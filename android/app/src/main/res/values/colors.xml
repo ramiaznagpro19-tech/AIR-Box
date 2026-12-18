@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="air_bg">#FF0F1115</color>
+    <color name="air_card">#FF1A1D24</color>
+    <color name="air_text">#FFF2F4F8</color>
+    <color name="air_muted">#FF9AA3B2</color>
+    <color name="air_blue">#FF0A4BFF</color>
+    <color name="air_red">#FFFF1A1A</color>
+    <color name="air_green">#FF10C21E</color>
+</resources>

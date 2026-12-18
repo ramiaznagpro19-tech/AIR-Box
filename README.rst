@@ -1,3 +1,22 @@
+=======
+AIR Box
+=======
+
+.. image:: android/airbox-logo.png
+   :width: 128px
+   :alt: AIR Box
+
+**AIR Box** : une machine virtuelle PC (x86_64) dans ton téléphone Android.
+
+- Télécharger l'APK : page *Releases* du dépôt → « AIR Box - dernière version » → ``AIR-Box.apk``
+- Application Android : dossier ``android/`` (voir ``android/README.md``)
+- Compilation automatique : ``.github/workflows/airbox-android.yml``
+
+AIR Box est basé sur le moteur libre QEMU (licence GPL v2). Le texte
+d'origine du projet QEMU est conservé ci-dessous.
+
+----
+
 ===========
 QEMU README
 ===========

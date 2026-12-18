@@ -1,0 +1,89 @@
+name: AIR Box - APK Android
+
+on:
+  push:
+    branches: [ master, air-box-android ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: airbox-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Outils
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config patchelf python3-venv bzip2
+
+      - name: Compilation du moteur AIR Box (x86_64 pour Android arm64)
+        run: |
+          set -o pipefail
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" \
+            bash android/scripts/build-qemu-android.sh 2>&1 | tee build-engine.log
+
+      - name: Affichage noVNC
+        run: |
+          git clone --depth 1 -b v1.5.0 https://github.com/novnc/noVNC /tmp/novnc
+          D=build-android/assets/novnc
+          mkdir -p "$D"
+          cp -r /tmp/novnc/app /tmp/novnc/core /tmp/novnc/vendor /tmp/novnc/vnc.html \
+                /tmp/novnc/package.json /tmp/novnc/LICENSE.txt "$D/"
+          sed -i 's|<title>noVNC</title>|<title>AIR Box</title>|' "$D/vnc.html"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Construction de l'APK
+        run: |
+          set -o pipefail
+          gradle -p android assembleRelease --stacktrace 2>&1 | tee build-apk.log
+          cp android/app/build/outputs/apk/release/app-release.apk AIR-Box.apk
+          ls -la AIR-Box.apk
+
+      - name: Résumé des erreurs
+        if: failure()
+        run: |
+          for f in build-engine.log build-apk.log; do
+            [ -f "$f" ] || continue
+            grep -nE "error|Error|ERROR|FAILED|introuvable|manquante" "$f" | tail -25 | while IFS= read -r l; do
+              echo "::error title=$f::$l"
+            done
+            tail -40 "$f" | sed 's/^/    /'
+          done
+          for f in build-android/qemu-build/meson-logs/meson-log.txt; do
+            [ -f "$f" ] && tail -60 "$f"
+          done
+          exit 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIR-Box-apk
+          path: AIR-Box.apk
+
+      - name: Publication (Release « AIR Box dernière version »)
+        if: github.event_name != 'pull_request'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: airbox-latest
+          name: AIR Box - dernière version
+          prerelease: true
+          make_latest: true
+          files: AIR-Box.apk
+          body: |
+            APK AIR Box (Android 7+, téléphones arm64).
+            Compilé automatiquement depuis la branche ${{ github.ref_name }} (commit ${{ github.sha }}).

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="AirBoxTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/air_blue</item>
+        <item name="android:colorAccent">@color/air_blue</item>
+        <item name="android:windowBackground">@color/air_bg</item>
+        <item name="android:statusBarColor">@color/air_bg</item>
+        <item name="android:navigationBarColor">@color/air_bg</item>
+        <item name="android:textColorPrimary">@color/air_text</item>
+    </style>
+    <style name="AirBoxTheme.Fullscreen">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+</resources>

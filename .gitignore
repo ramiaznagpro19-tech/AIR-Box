@@ -21,3 +21,8 @@ GTAGS
 *.swp
 *.patch
 *.gcov
+/build-android/
+/android/.gradle/
+/android/app/build/
+/android/build/
+!/android/patches/**/*.patch
