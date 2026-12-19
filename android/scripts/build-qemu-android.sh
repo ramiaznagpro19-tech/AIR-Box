@@ -68,6 +68,11 @@ for s in "$ROOT"/android/patches/termux/setjmp-aarch64/{setjmp.S,private-*.h}; d
 done
 (cd "$SJ" && "$CC" -I. -c setjmp.S -o setjmp.o && llvm-ar cr "$OUT/lib/libandroid-setjmp.a" setjmp.o)
 
+# Android n'a pas de bibliothèque « rt » (tout est dans libc) : bibliothèque vide
+# pour satisfaire la vérification. shm_open est fourni par le correctif 0017.
+echo 'void airbox_empty_rt(void) {}' > "$OUT/lib/empty.c"
+"$CC" -c "$OUT/lib/empty.c" -o "$OUT/lib/empty.o" && llvm-ar cr "$OUT/lib/librt.a" "$OUT/lib/empty.o"
+
 # ---------------------------------------------------------------- 3. correctifs
 echo "== 3/5 Correctifs Android (Termux)"
 cd "$ROOT"
