@@ -121,7 +121,7 @@ jobs:
       - name: Démarrer le moteur comme le fait l'appli
         run: |
           ls -R eng | head -50
-          chmod -R a+rwX eng
+          chmod -R a+rwx eng
           cat > eng/run.sh <<'SH'
           cd /data/ab
           L=$(ls -d /data/ab/*jniLibs*/arm64-v8a 2>/dev/null || ls -d /data/ab/**/arm64-v8a)
