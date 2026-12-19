@@ -87,6 +87,13 @@ jobs:
           name: AIR-Box-apk
           path: AIR-Box.apk
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AIR-Box-engine
+          path: |
+            build-android/jniLibs
+            build-android/assets/pc-bios
+
       - name: Publication (Release « AIR Box dernière version »)
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
@@ -99,3 +106,49 @@ jobs:
           body: |
             APK AIR Box (Android 7+, téléphones arm64).
             Compilé automatiquement depuis la branche ${{ github.ref_name }} (commit ${{ github.sha }}).
+
+  # Lance le moteur dans un vrai environnement Android (bionic) pour vérifier
+  # qu'il démarre, et affiche sa sortie dans les annotations.
+  test-moteur:
+    needs: apk
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: AIR-Box-engine
+          path: eng
+      - name: Démarrer le moteur comme le fait l'appli
+        run: |
+          ls -R eng | head -50
+          chmod -R a+rwX eng
+          cat > eng/run.sh <<'SH'
+          cd /data/ab
+          L=$(ls -d /data/ab/*jniLibs*/arm64-v8a 2>/dev/null || ls -d /data/ab/**/arm64-v8a)
+          B=$(ls -d /data/ab/*assets*/pc-bios 2>/dev/null || ls -d /data/ab/**/pc-bios)
+          echo "libs=$L bios=$B"
+          mkdir -p /data/ab/tmp
+          export LD_LIBRARY_PATH=$L TMPDIR=/data/ab/tmp HOME=/data/ab
+          $L/libairbox.so -name "AIR Box" -L $B -machine pc -accel tcg,thread=multi -cpu max \
+            -m 512 -smp 2 -vga std -vnc 127.0.0.1:0,websocket=127.0.0.1:5700 -usb -device usb-tablet \
+            -netdev user,id=n0 -device e1000,netdev=n0 -boot order=cd,menu=on > /data/ab/out.txt 2>&1 &
+          pid=$!
+          sleep 25
+          if kill -0 $pid 2>/dev/null; then echo "RESULTAT: MOTEUR EN MARCHE"; kill $pid; else wait $pid; echo "RESULTAT: MOTEUR ARRETE (code $?)"; fi
+          echo "--- sortie du moteur ---"
+          cat /data/ab/out.txt
+          SH
+          docker run --rm --network host -v "$PWD/eng:/data/ab" --entrypoint /system/bin/sh \
+            termux/termux-docker:aarch64 /data/ab/run.sh 2>&1 | tee test.log || true
+      - name: Résultat
+        if: always()
+        shell: python3 {0}
+        run: |
+          import os
+          t = open('test.log', errors='replace').read() if os.path.exists('test.log') else 'pas de journal'
+          lines = t.splitlines()[-45:]
+          for i in range(0, len(lines), 15):
+              part = "\n".join(l[:300] for l in lines[i:i + 15])
+              print("::warning title=test moteur (%d)::" % (i // 15 + 1) + part.replace('%', '%25').replace('\n', '%0A'))
+          if 'MOTEUR EN MARCHE' not in t:
+              raise SystemExit(1)

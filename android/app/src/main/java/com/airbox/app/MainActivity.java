@@ -288,7 +288,7 @@ public class MainActivity extends Activity {
             if (!alive()) return;
             refresh();
             if (VmService.isRunning()) openDisplay();
-            else Toast.makeText(this, "Le démarrage a échoué : voir le journal", Toast.LENGTH_LONG).show();
+            else showStartError();
         }, 1500);
     }
 
@@ -586,6 +586,39 @@ public class MainActivity extends Activity {
             }
             if (prev != null) prev.uncaughtException(t, e);
         });
+    }
+
+    /** Échec du démarrage : affiche directement la fin du journal. */
+    private void showStartError() {
+        String tail = "";
+        File f = AirBox.logFile(this);
+        if (f.isFile()) {
+            try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                java.util.ArrayDeque<String> last = new java.util.ArrayDeque<>();
+                String line;
+                while ((line = r.readLine()) != null) {
+                    if (line.startsWith("$ ")) continue;
+                    last.add(line);
+                    if (last.size() > 15) last.removeFirst();
+                }
+                tail = String.join("\n", last).trim();
+            } catch (Exception ignored) {
+            }
+        }
+        if (tail.isEmpty()) tail = "Aucun message du moteur.";
+        TextView t = text(tail, 12, false);
+        t.setTypeface(Typeface.MONOSPACE);
+        t.setTextIsSelectable(true);
+        t.setTextColor(0xFF222222);
+        t.setPadding(dp(16), dp(8), dp(16), dp(8));
+        ScrollView sv = new ScrollView(this);
+        sv.addView(t);
+        new AlertDialog.Builder(this)
+                .setTitle("La machine n'a pas démarré")
+                .setView(sv)
+                .setPositiveButton("OK", null)
+                .setNeutralButton("Journal complet", (d, w) -> showLog())
+                .show();
     }
 
     private void showLog() {
