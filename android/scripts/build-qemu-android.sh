@@ -141,5 +141,16 @@ for pat in 'bios*.bin' 'vgabios*.bin' kvmvapic.bin 'linuxboot*.bin' 'multiboot*.
     if [ -f "$f" ]; then cp -f "$f" "$FW/"; fi
   done
 done
+# Cartes clavier (obligatoires pour l'écran VNC, sinon le moteur s'arrête)
+mkdir -p "$FW/keymaps"
+for d in "$B/pc-bios/keymaps" "$ROOT/pc-bios/keymaps"; do
+  [ -d "$d" ] || continue
+  for f in "$d"/*; do
+    case "$f" in *meson.build|*.py) continue;; esac
+    if [ -f "$f" ] && [ ! -e "$FW/keymaps/$(basename "$f")" ]; then cp "$f" "$FW/keymaps/"; fi
+  done
+done
+ls "$FW/keymaps" | head
+[ -s "$FW/keymaps/en-us" ] || { echo "::error::carte clavier en-us absente"; exit 1; }
 du -sh "$FW"
 echo "== Terminé"
