@@ -57,25 +57,22 @@ jobs:
 
       - name: Résumé des erreurs
         if: failure()
+        shell: python3 {0}
         run: |
-          {
-            echo "## Erreur de compilation AIR Box"
-            for f in build-engine.log build-apk.log; do
-              [ -f "$f" ] || continue
-              echo "### Fin de $f"
-              echo '```'
-              tail -120 "$f"
-              echo '```'
-            done
-            f=build-android/qemu-build/meson-logs/meson-log.txt
-            if [ -f "$f" ]; then
-              echo "### Fin de meson-log.txt"
-              echo '```'
-              tail -80 "$f"
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          exit 1
+          import os
+          def enc(t):
+              return t.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+          def show(path, title, n, chunk=15):
+              if not os.path.exists(path):
+                  return
+              lines = open(path, errors='replace').read().splitlines()[-n:]
+              for i in range(0, len(lines), chunk):
+                  part = "\n".join(l[:300] for l in lines[i:i + chunk])
+                  print(f"::error title={title} ({i // chunk + 1})::" + enc(part))
+          show('build-engine.log', 'moteur', 60)
+          show('build-apk.log', 'apk', 45)
+          show('build-android/qemu-build/meson-logs/meson-log.txt', 'meson-log', 30)
+          raise SystemExit(1)
 
       - uses: actions/upload-artifact@v4
         with:
