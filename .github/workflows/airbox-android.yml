@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Outils
         run: |
@@ -58,16 +58,23 @@ jobs:
       - name: Résumé des erreurs
         if: failure()
         run: |
-          for f in build-engine.log build-apk.log; do
-            [ -f "$f" ] || continue
-            grep -nE "error|Error|ERROR|FAILED|introuvable|manquante" "$f" | tail -25 | while IFS= read -r l; do
-              echo "::error title=$f::$l"
+          {
+            echo "## Erreur de compilation AIR Box"
+            for f in build-engine.log build-apk.log; do
+              [ -f "$f" ] || continue
+              echo "### Fin de $f"
+              echo '```'
+              tail -120 "$f"
+              echo '```'
             done
-            tail -40 "$f" | sed 's/^/    /'
-          done
-          for f in build-android/qemu-build/meson-logs/meson-log.txt; do
-            [ -f "$f" ] && tail -60 "$f"
-          done
+            f=build-android/qemu-build/meson-logs/meson-log.txt
+            if [ -f "$f" ]; then
+              echo "### Fin de meson-log.txt"
+              echo '```'
+              tail -80 "$f"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
           exit 1
 
       - uses: actions/upload-artifact@v4

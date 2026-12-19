@@ -101,6 +101,10 @@ public class MainActivity extends Activity {
         root.addView(startBtn);
         root.addView(button("Afficher l'écran", R.color.air_blue, v -> openDisplay()));
 
+        // Systèmes prêts à l'emploi
+        LinearLayout presets = card(root, "Systèmes prêts");
+        presets.addView(button("Windows 11 (Tiny11)", R.color.air_blue, v -> windows11Preset()));
+
         // Fichiers
         LinearLayout files = card(root, "Fichiers");
         isoLabel = text("", 13, false);
