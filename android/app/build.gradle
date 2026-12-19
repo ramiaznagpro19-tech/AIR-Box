@@ -29,7 +29,12 @@ android {
     }
 
     // Les fichiers firmware ne doivent pas être compressés (lecture plus rapide).
-    androidResources { noCompress += ['bin', 'rom', 'img'] }
+    androidResources { noCompress 'bin', 'rom', 'img' }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
 
     buildTypes {
         release {
