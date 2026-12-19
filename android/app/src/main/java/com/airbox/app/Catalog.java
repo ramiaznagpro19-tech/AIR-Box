@@ -64,6 +64,10 @@ public final class Catalog {
                 null, "280 Mo"));
 
         // --- Mobile
+        ALL.add(new Os("Mobile", "Android 13 Go (Bliss OS)", "Android 13 en édition légère (Go), le plus récent qui soit stable sur PC. Lent en émulation, sois patient.",
+                3072, 12, "max", "e1000",
+                "https://sourceforge.net/projects/blissos-x86/files/Official/BlissOS16/FOSS/Go/Bliss-Go-v16.9.7-x86_64-OFFICIAL-foss-20241011.iso/download",
+                null, "1,9 Go"));
         ALL.add(new Os("Mobile", "Android 9 (Android-x86)", "Android complet. Lent en émulation, sois patient.",
                 2048, 8, "max", "e1000",
                 "https://sourceforge.net/projects/android-x86/files/Release%209.0/android-x86_64-9.0-r2.iso/download",
@@ -139,81 +143,88 @@ public final class Catalog {
         return 0;
     }
 
-    /** Télécharge l'ISO dans dest (extrait l'ISO si le fichier est un .zip). */
-    public static void download(Os os, File dest, AtomicBoolean cancel, Listener l) throws IOException {
-        String url = resolve(os);
-        HttpURLConnection c = open(url);
-        long total = c.getContentLengthLong();
-        File tmp = new File(dest.getPath() + ".part");
-        try (InputStream raw = c.getInputStream()) {
-            CountingStream in = new CountingStream(raw, total, cancel, l);
-            boolean zip = url.toLowerCase().contains(".zip") || "application/zip".equals(c.getContentType())
-                    || os.url.contains("reactos");
-            if (zip) {
-                try (ZipInputStream z = new ZipInputStream(in)) {
-                    ZipEntry e;
-                    boolean found = false;
-                    while ((e = z.getNextEntry()) != null) {
-                        if (!e.isDirectory() && e.getName().toLowerCase().endsWith(".iso")) {
-                            try (OutputStream out = new FileOutputStream(tmp)) {
-                                AirBox.copy(z, out, null);
-                            }
-                            found = true;
-                            break;
-                        }
-                    }
-                    if (!found) throw new IOException("pas d'ISO dans l'archive");
-                }
-            } else {
-                try (OutputStream out = new FileOutputStream(tmp)) {
-                    AirBox.copy(in, out, null);
-                }
-            }
-        } catch (IOException e) {
-            tmp.delete();
-            throw e;
-        } finally {
-            c.disconnect();
-        }
-        dest.delete();
-        if (!tmp.renameTo(dest)) throw new IOException("renommage impossible");
+    public static boolean isZip(Os os, String url) {
+        return url.toLowerCase().contains(".zip") || os.url.contains("/reactos/");
     }
 
-    /** Compte les octets lus et permet d'annuler. */
-    private static final class CountingStream extends InputStream {
-        private final InputStream in;
-        private final long total;
-        private final AtomicBoolean cancel;
-        private final Listener l;
-        private long done, lastReport;
-
-        CountingStream(InputStream in, long total, AtomicBoolean cancel, Listener l) {
-            this.in = in; this.total = total; this.cancel = cancel; this.l = l;
+    /**
+     * Télécharge (ou reprend) le fichier dans part. Si part existe déjà, demande
+     * la suite au serveur (en-tête Range) : un téléchargement coupé à 51 % reprend à 51 %.
+     */
+    public static void downloadResumable(String url, File part, AtomicBoolean cancel, Listener l) throws IOException {
+        long have = part.exists() ? part.length() : 0;
+        HttpURLConnection c = null;
+        for (int i = 0; i < 10; i++) {
+            c = (HttpURLConnection) new URL(url).openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setConnectTimeout(20000);
+            c.setReadTimeout(60000);
+            c.setRequestProperty("User-Agent", "Wget/1.21 (AIR Box)");
+            if (have > 0) c.setRequestProperty("Range", "bytes=" + have + "-");
+            int code = c.getResponseCode();
+            if (code >= 300 && code < 400) {
+                String loc = c.getHeaderField("Location");
+                c.disconnect();
+                if (loc == null) throw new IOException("redirection sans adresse");
+                url = new URL(new URL(url), loc).toString();
+                c = null;
+                continue;
+            }
+            if (code == 416) {          // déjà complet
+                c.disconnect();
+                return;
+            }
+            if (code != 200 && code != 206) throw new IOException("le serveur répond " + code);
+            break;
         }
-
-        private void count(int n) throws IOException {
-            if (cancel.get()) throw new IOException("annulé");
-            if (n > 0) {
+        if (c == null) throw new IOException("trop de redirections");
+        boolean append = c.getResponseCode() == 206;
+        if (!append) have = 0;          // le serveur ne sait pas reprendre : on recommence
+        long len = c.getContentLengthLong();
+        long total = len > 0 ? have + len : -1;
+        byte[] buf = new byte[1 << 16];
+        long done = have, last = 0;
+        try (InputStream in = c.getInputStream();
+             OutputStream out = new FileOutputStream(part, append)) {
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (cancel.get()) throw new IOException("annulé");
+                out.write(buf, 0, n);
                 done += n;
-                if (done - lastReport > 4L * 1024 * 1024) {
-                    lastReport = done;
+                if (done - last > 2L * 1024 * 1024) {
+                    last = done;
                     l.progress(done, total);
                 }
             }
+        } finally {
+            c.disconnect();
         }
+        if (total > 0 && done < total) throw new IOException("connexion coupée");
+        l.progress(done, total);
+    }
 
-        @Override public int read() throws IOException {
-            int b = in.read();
-            count(b >= 0 ? 1 : 0);
-            return b;
+    /** Transforme le fichier téléchargé en ISO (extraction si .zip). */
+    public static void finish(boolean zip, File part, File dest) throws IOException {
+        dest.delete();
+        if (!zip) {
+            if (!part.renameTo(dest)) throw new IOException("renommage impossible");
+            return;
         }
-
-        @Override public int read(byte[] b, int off, int len) throws IOException {
-            int n = in.read(b, off, len);
-            count(n);
-            return n;
+        File tmp = new File(dest.getPath() + ".tmp");
+        try (ZipInputStream z = new ZipInputStream(new java.io.FileInputStream(part))) {
+            ZipEntry e;
+            while ((e = z.getNextEntry()) != null) {
+                if (!e.isDirectory() && e.getName().toLowerCase().endsWith(".iso")) {
+                    try (OutputStream out = new FileOutputStream(tmp)) {
+                        AirBox.copy(z, out, null);
+                    }
+                    part.delete();
+                    if (!tmp.renameTo(dest)) throw new IOException("renommage impossible");
+                    return;
+                }
+            }
         }
-
-        @Override public void close() throws IOException { in.close(); }
+        tmp.delete();
+        throw new IOException("pas d'ISO dans l'archive");
     }
 }

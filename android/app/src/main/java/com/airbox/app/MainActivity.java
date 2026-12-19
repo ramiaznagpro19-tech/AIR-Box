@@ -49,11 +49,20 @@ public class MainActivity extends Activity {
     private EditText ram, cpus, extra;
     private CheckBox net, bootCd;
     private Button startBtn;
+    private TextView dlStatus;
+    private Button dlCancel;
+    private final Runnable poll = new Runnable() {
+        @Override public void run() {
+            refreshDownload();
+            ui.postDelayed(this, 700);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = AirBox.prefs(this);
+        installCrashLog();
         if (Build.VERSION.SDK_INT >= 33
                 && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
@@ -66,6 +75,19 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refresh();
+        // Un téléchargement coupé reprend tout seul là où il s'était arrêté.
+        if (DownloadService.pending(this) && !DownloadService.running) DownloadService.resume(this);
+        ui.post(poll);
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(poll);
+        super.onPause();
+    }
+
+    private boolean alive() {
+        return !isFinishing() && !isDestroyed();
     }
 
     // ------------------------------------------------------------------ UI
@@ -110,6 +132,16 @@ public class MainActivity extends Activity {
         sysInfo.setTextColor(getColor(R.color.air_muted));
         sys.addView(sysInfo);
         sys.addView(button("Choisir un système", R.color.air_blue, v -> chooseSystem()));
+        dlStatus = text("", 13, false);
+        dlStatus.setPadding(0, dp(8), 0, 0);
+        dlStatus.setVisibility(View.GONE);
+        sys.addView(dlStatus);
+        dlCancel = button("Annuler le téléchargement", R.color.air_red, v -> {
+            DownloadService.cancel(this);
+            ui.postDelayed(this::refreshDownload, 500);
+        });
+        dlCancel.setVisibility(View.GONE);
+        sys.addView(dlCancel);
 
         // Fichiers
         LinearLayout files = card(root, "Fichiers");
@@ -253,6 +285,7 @@ public class MainActivity extends Activity {
         save();
         VmService.start(this);
         ui.postDelayed(() -> {
+            if (!alive()) return;
             refresh();
             if (VmService.isRunning()) openDisplay();
             else Toast.makeText(this, "Le démarrage a échoué : voir le journal", Toast.LENGTH_LONG).show();
@@ -318,7 +351,7 @@ public class MainActivity extends Activity {
                 AirBox.copy(in, out, b -> {
                     if (b - last[0] > 32L * 1024 * 1024) {
                         last[0] = b;
-                        ui.post(() -> dlg.setMessage(AirBox.size(b)));
+                        ui.post(() -> { if (alive()) dlg.setMessage(AirBox.size(b)); });
                     }
                 });
                 if (key.equals("disk")) {
@@ -329,6 +362,7 @@ public class MainActivity extends Activity {
                 if (!tmp.renameTo(dest)) throw new Exception("renommage impossible");
                 prefs.edit().putString(key, dest.getAbsolutePath()).apply();
                 ui.post(() -> {
+                    if (!alive()) return;
                     dlg.dismiss();
                     refresh();
                     Toast.makeText(this, "Fichier prêt", Toast.LENGTH_SHORT).show();
@@ -336,6 +370,7 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 tmp.delete();
                 ui.post(() -> {
+                    if (!alive()) return;
                     dlg.dismiss();
                     Toast.makeText(this, "Erreur : " + e.getMessage(), Toast.LENGTH_LONG).show();
                 });
@@ -445,7 +480,15 @@ public class MainActivity extends Activity {
         if (os.downloadable()) msg.append("Téléchargement : ").append(os.sizeHint).append(" depuis le site officiel");
         else msg.append("ISO : à choisir sur ton téléphone (non fournie : licence Microsoft)");
         msg.append(warn);
-        new AlertDialog.Builder(this)
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        if (os.name.startsWith("Windows 1")) {
+            String url = os.name.startsWith("Windows 10")
+                    ? "https://www.microsoft.com/software-download/windows10"
+                    : "https://www.microsoft.com/software-download/windows11";
+            b.setNeutralButton("Site Microsoft", (d, w) ->
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
+        }
+        b
                 .setTitle(os.name)
                 .setMessage(msg)
                 .setPositiveButton(os.downloadable() ? "Télécharger et préparer" : "Préparer et choisir l'ISO",
@@ -493,45 +536,71 @@ public class MainActivity extends Activity {
     }
 
     private void downloadSystem(Catalog.Os os) {
-        AtomicBoolean cancel = new AtomicBoolean(false);
-        AlertDialog dlg = new AlertDialog.Builder(this)
-                .setTitle("Téléchargement de " + os.name)
-                .setMessage("Connexion au site officiel…")
-                .setCancelable(false)
-                .setNegativeButton("Annuler", (d, w) -> cancel.set(true))
-                .show();
-        new Thread(() -> {
-            File dest = new File(AirBox.vmDir(this), "cdrom.iso");
-            try {
-                Catalog.download(os, dest, cancel, (done, total) -> ui.post(() -> dlg.setMessage(
-                        total > 0
-                                ? AirBox.size(done) + " / " + AirBox.size(total)
-                                  + "  (" + (done * 100 / total) + " %)"
-                                : AirBox.size(done))));
-                prefs.edit().putString("iso", dest.getAbsolutePath()).apply();
-                ui.post(() -> {
-                    dlg.dismiss();
-                    refresh();
-                    new AlertDialog.Builder(this)
-                            .setTitle(os.name + " est prêt")
-                            .setMessage("Démarrer la machine maintenant ?")
-                            .setPositiveButton("Démarrer", (d, w) -> toggleVm())
-                            .setNegativeButton("Plus tard", null)
-                            .show();
-                });
-            } catch (Exception e) {
-                ui.post(() -> {
-                    dlg.dismiss();
-                    refresh();
-                    Toast.makeText(this, cancel.get() ? "Téléchargement annulé"
-                            : "Échec du téléchargement : " + e.getMessage(), Toast.LENGTH_LONG).show();
-                });
+        DownloadService.start(this, Catalog.ALL.indexOf(os));
+        Toast.makeText(this, "Téléchargement lancé. Tu peux quitter l'appli, il continue.", Toast.LENGTH_LONG).show();
+        refreshDownload();
+    }
+
+    private void refreshDownload() {
+        if (dlStatus == null) return;
+        boolean pending = DownloadService.pending(this);
+        if (pending || DownloadService.running) {
+            int pct = DownloadService.percent();
+            String name = DownloadService.osName.isEmpty() ? "système" : DownloadService.osName;
+            String t = "⬇ " + name + " : " + AirBox.size(DownloadService.done)
+                    + (DownloadService.total > 0 ? " / " + AirBox.size(DownloadService.total) + " (" + pct + " %)" : "");
+            if (!DownloadService.running && DownloadService.error != null) t += "\nEn pause : " + DownloadService.error;
+            dlStatus.setText(t);
+            dlStatus.setVisibility(View.VISIBLE);
+            dlCancel.setVisibility(View.VISIBLE);
+        } else {
+            dlStatus.setVisibility(View.GONE);
+            dlCancel.setVisibility(View.GONE);
+        }
+        String ready = prefs.getString("dl_done_name", null);
+        if (ready != null && alive()) {
+            prefs.edit().remove("dl_done_name").apply();
+            refresh();
+            new AlertDialog.Builder(this)
+                    .setTitle(ready + " est prêt")
+                    .setMessage("Démarrer la machine maintenant ?")
+                    .setPositiveButton("Démarrer", (d, w) -> toggleVm())
+                    .setNegativeButton("Plus tard", null)
+                    .show();
+        }
+    }
+
+    // ------------------------------------------------------------------ journal des plantages
+    private static boolean crashLogInstalled;
+
+    private void installCrashLog() {
+        if (crashLogInstalled) return;
+        crashLogInstalled = true;
+        final File crash = new File(getFilesDir(), "crash.txt");
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try (java.io.PrintWriter w = new java.io.PrintWriter(new java.io.FileWriter(crash, true))) {
+                w.println("=== " + new java.util.Date() + " (" + t.getName() + ")");
+                e.printStackTrace(w);
+            } catch (Exception ignored) {
             }
-        }).start();
+            if (prev != null) prev.uncaughtException(t, e);
+        });
     }
 
     private void showLog() {
         StringBuilder sb = new StringBuilder();
+        File crash = new File(getFilesDir(), "crash.txt");
+        if (crash.isFile()) {
+            sb.append("--- Plantages de l'appli ---\n");
+            try (BufferedReader r = new BufferedReader(new FileReader(crash))) {
+                String line;
+                int n = 0;
+                while ((line = r.readLine()) != null && n++ < 200) sb.append(line).append('\n');
+            } catch (Exception ignored) {
+            }
+            sb.append("\n--- Machine virtuelle ---\n");
+        }
         File f = AirBox.logFile(this);
         if (f.isFile()) {
             try (BufferedReader r = new BufferedReader(new FileReader(f))) {
