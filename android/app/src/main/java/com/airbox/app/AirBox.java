@@ -84,6 +84,18 @@ public final class AirBox {
         }
     }
 
+    /** Taille lisible : « 750 Mo » ou « 18,6 Go ». */
+    public static String size(long bytes) {
+        double mo = bytes / (1024.0 * 1024.0);
+        if (mo < 1024) return Math.round(mo) + " Mo";
+        return String.format(java.util.Locale.FRANCE, "%.1f Go", mo / 1024.0).replace(",0 Go", " Go");
+    }
+
+    /** Mémoire lisible depuis des Mo : 512 → « 512 Mo », 3072 → « 3 Go ». */
+    public static String sizeMb(long mb) {
+        return size(mb * 1024L * 1024L);
+    }
+
     /** Ligne de commande du moteur. */
     public static List<String> buildArgs(Context c) {
         SharedPreferences p = prefs(c);
@@ -93,6 +105,8 @@ public final class AirBox {
         a.add("-L"); a.add(biosDir(c).getAbsolutePath());
         a.add("-machine"); a.add(p.getString("machine", "pc"));
         a.add("-accel"); a.add("tcg,thread=multi");
+        String cpu = p.getString("cpu", "max");
+        if (!cpu.isEmpty()) { a.add("-cpu"); a.add(cpu); }
         a.add("-m"); a.add(String.valueOf(p.getInt("ram", 1024)));
         a.add("-smp"); a.add(String.valueOf(p.getInt("cpus", 2)));
         a.add("-vga"); a.add("std");
@@ -101,7 +115,7 @@ public final class AirBox {
         a.add("-device"); a.add("usb-tablet");
         if (p.getBoolean("net", true)) {
             a.add("-netdev"); a.add("user,id=n0");
-            a.add("-device"); a.add("e1000,netdev=n0");
+            a.add("-device"); a.add(p.getString("nic", "e1000") + ",netdev=n0");
         }
         String iso = p.getString("iso", null);
         String disk = p.getString("disk", null);

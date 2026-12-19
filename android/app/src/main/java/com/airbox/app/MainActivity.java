@@ -1,6 +1,7 @@
 package com.airbox.app;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -34,6 +35,8 @@ import java.io.FileReader;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.RandomAccessFile;
+import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /** Écran d'accueil AIR Box : réglages et démarrage de la machine. */
 public class MainActivity extends Activity {
@@ -101,6 +104,13 @@ public class MainActivity extends Activity {
         root.addView(startBtn);
         root.addView(button("Afficher l'écran", R.color.air_blue, v -> openDisplay()));
 
+        // Systèmes prêts à l'emploi
+        LinearLayout sys = card(root, "Systèmes");
+        TextView sysInfo = text("Linux, Windows, Android… : réglages automatiques et téléchargement.", 13, false);
+        sysInfo.setTextColor(getColor(R.color.air_muted));
+        sys.addView(sysInfo);
+        sys.addView(button("Choisir un système", R.color.air_blue, v -> chooseSystem()));
+
         // Fichiers
         LinearLayout files = card(root, "Fichiers");
         isoLabel = text("", 13, false);
@@ -116,7 +126,8 @@ public class MainActivity extends Activity {
 
         // Réglages
         LinearLayout set = card(root, "Réglages");
-        ram = field(set, "Mémoire (Mo)", String.valueOf(prefs.getInt("ram", 1024)), true);
+        ram = field(set, "Mémoire (Go)", goText(prefs.getInt("ram", 1024)), false);
+        ram.setInputType(InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_FLAG_DECIMAL);
         cpus = field(set, "Processeurs", String.valueOf(prefs.getInt("cpus", 2)), true);
         net = new CheckBox(this);
         net.setText("Internet dans la machine");
@@ -201,6 +212,8 @@ public class MainActivity extends Activity {
         bg.setColor(getColor(on ? R.color.air_red : R.color.air_green));
         bg.setCornerRadius(dp(14));
         startBtn.setBackground(bg);
+        String sysName = prefs.getString("system", null);
+        status.setText(status.getText() + (sysName != null ? "  ·  " + sysName : ""));
         isoLabel.setText("CD : " + describe(prefs.getString("iso", null)));
         diskLabel.setText("Disque : " + describe(prefs.getString("disk", null)));
     }
@@ -209,13 +222,13 @@ public class MainActivity extends Activity {
         if (path == null) return "aucun";
         File f = new File(path);
         if (!f.isFile()) return "aucun";
-        return f.getName() + " (" + (f.length() / (1024 * 1024)) + " Mo)";
+        return f.getName() + " (" + AirBox.size(f.length()) + ")";
     }
 
     // ------------------------------------------------------------------ actions
     private void save() {
         SharedPreferences.Editor e = prefs.edit();
-        e.putInt("ram", clamp(ram.getText().toString(), 128, 16384, 1024));
+        e.putInt("ram", parseGo(ram.getText().toString(), 1024));
         e.putInt("cpus", clamp(cpus.getText().toString(), 1, 16, 2));
         e.putBoolean("net", net.isChecked());
         e.putBoolean("boot_cd", bootCd.isChecked());
@@ -305,7 +318,7 @@ public class MainActivity extends Activity {
                 AirBox.copy(in, out, b -> {
                     if (b - last[0] > 32L * 1024 * 1024) {
                         last[0] = b;
-                        ui.post(() -> dlg.setMessage((b / (1024 * 1024)) + " Mo"));
+                        ui.post(() -> dlg.setMessage(AirBox.size(b)));
                     }
                 });
                 if (key.equals("disk")) {
@@ -379,6 +392,142 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Annuler", null)
                 .show();
+    }
+
+    // ------------------------------------------------------------------ mémoire en Go
+    private static String goText(int mb) {
+        String t = String.format(Locale.FRANCE, "%.1f", mb / 1024.0);
+        return t.endsWith(",0") ? t.substring(0, t.length() - 2) : t;
+    }
+
+    private static int parseGo(String s, int defMb) {
+        try {
+            double go = Double.parseDouble(s.trim().replace(',', '.'));
+            return (int) Math.max(64, Math.min(16384, Math.round(go * 1024)));
+        } catch (Exception e) {
+            return defMb;
+        }
+    }
+
+    private long phoneRamMb() {
+        ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+        getSystemService(ActivityManager.class).getMemoryInfo(mi);
+        return mi.totalMem / (1024 * 1024);
+    }
+
+    // ------------------------------------------------------------------ catalogue
+    private void chooseSystem() {
+        if (VmService.isRunning()) {
+            Toast.makeText(this, "Arrête la machine d'abord", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[Catalog.ALL.size()];
+        for (int i = 0; i < labels.length; i++) labels[i] = Catalog.ALL.get(i).label();
+        new AlertDialog.Builder(this)
+                .setTitle("Choisir un système")
+                .setItems(labels, (d, i) -> showSystem(Catalog.ALL.get(i)))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void showSystem(Catalog.Os os) {
+        int ramMb = os.ramMb;
+        long half = phoneRamMb() / 2;
+        String warn = "";
+        if (half > 0 && ramMb > half) {
+            ramMb = (int) Math.max(256, half);
+            warn = "\n⚠ Ton téléphone a peu de mémoire : réduite à " + AirBox.sizeMb(ramMb) + ".";
+        }
+        final int finalRam = ramMb;
+        StringBuilder msg = new StringBuilder(os.info).append("\n\n")
+                .append("Mémoire : ").append(AirBox.sizeMb(ramMb)).append('\n')
+                .append("Disque : ").append(os.diskGb).append(" Go (remplace le disque actuel)\n");
+        if (os.downloadable()) msg.append("Téléchargement : ").append(os.sizeHint).append(" depuis le site officiel");
+        else msg.append("ISO : à choisir sur ton téléphone (non fournie : licence Microsoft)");
+        msg.append(warn);
+        new AlertDialog.Builder(this)
+                .setTitle(os.name)
+                .setMessage(msg)
+                .setPositiveButton(os.downloadable() ? "Télécharger et préparer" : "Préparer et choisir l'ISO",
+                        (d, w) -> applySystem(os, finalRam))
+                .setNegativeButton("Annuler", null)
+                .show();
+    }
+
+    private void applySystem(Catalog.Os os, int ramMb) {
+        // Réglages
+        prefs.edit()
+                .putInt("ram", ramMb)
+                .putInt("cpus", 2)
+                .putString("cpu", os.cpu)
+                .putString("nic", os.nic)
+                .putBoolean("boot_cd", true)
+                .putBoolean("net", true)
+                .putString("extra", "")
+                .putString("system", os.name)
+                .remove("iso")
+                .apply();
+        ram.setText(goText(ramMb));
+        cpus.setText("2");
+        extra.setText("");
+        bootCd.setChecked(true);
+        net.setChecked(true);
+        // Nouveau disque vide
+        try {
+            for (File old : AirBox.vmDir(this).listFiles()) {
+                String n = old.getName();
+                if (n.startsWith("disk.") || n.startsWith("cdrom.")) old.delete();
+            }
+            File disk = new File(AirBox.vmDir(this), "disk.img");
+            try (RandomAccessFile r = new RandomAccessFile(disk, "rw")) {
+                r.setLength(os.diskGb * 1024L * 1024L * 1024L);
+            }
+            prefs.edit().putString("disk", disk.getAbsolutePath()).apply();
+        } catch (Exception e) {
+            Toast.makeText(this, "Erreur disque : " + e.getMessage(), Toast.LENGTH_LONG).show();
+            return;
+        }
+        refresh();
+        if (os.downloadable()) downloadSystem(os);
+        else pick(REQ_ISO);
+    }
+
+    private void downloadSystem(Catalog.Os os) {
+        AtomicBoolean cancel = new AtomicBoolean(false);
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("Téléchargement de " + os.name)
+                .setMessage("Connexion au site officiel…")
+                .setCancelable(false)
+                .setNegativeButton("Annuler", (d, w) -> cancel.set(true))
+                .show();
+        new Thread(() -> {
+            File dest = new File(AirBox.vmDir(this), "cdrom.iso");
+            try {
+                Catalog.download(os, dest, cancel, (done, total) -> ui.post(() -> dlg.setMessage(
+                        total > 0
+                                ? AirBox.size(done) + " / " + AirBox.size(total)
+                                  + "  (" + (done * 100 / total) + " %)"
+                                : AirBox.size(done))));
+                prefs.edit().putString("iso", dest.getAbsolutePath()).apply();
+                ui.post(() -> {
+                    dlg.dismiss();
+                    refresh();
+                    new AlertDialog.Builder(this)
+                            .setTitle(os.name + " est prêt")
+                            .setMessage("Démarrer la machine maintenant ?")
+                            .setPositiveButton("Démarrer", (d, w) -> toggleVm())
+                            .setNegativeButton("Plus tard", null)
+                            .show();
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    dlg.dismiss();
+                    refresh();
+                    Toast.makeText(this, cancel.get() ? "Téléchargement annulé"
+                            : "Échec du téléchargement : " + e.getMessage(), Toast.LENGTH_LONG).show();
+                });
+            }
+        }).start();
     }
 
     private void showLog() {
